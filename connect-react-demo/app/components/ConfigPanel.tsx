@@ -199,6 +199,12 @@ export const ConfigPanel = () => {
   // Check if proxy input editing is enabled via environment variable
   const enableProxyInput = process.env.NEXT_PUBLIC_ENABLE_PROXY_INPUT === 'true'
 
+  // The app's Workday-official OAuth client. The apps API returns it only to
+  // Workday orgs, and the SDK passes the unknown key through in snake_case.
+  const workdayOauthAppId = (
+    selectedApp as { workday_official_oauth_app?: { oauth_app_id?: string } } | undefined
+  )?.workday_official_oauth_app?.oauth_app_id
+
   // Only surface local-testing-only controls (e.g. custom oauthAppId) on localhost
   const [isLocalhost, setIsLocalhost] = useState(false)
   useEffect(() => {
@@ -381,13 +387,30 @@ export const ConfigPanel = () => {
           description="Local only. Connect with a custom OAuth client instead of Pipedream's default. The accounts list is filtered to this OAuth app."
           required={false}
         >
-          <input
-            value={selectedOauthAppId || ""}
-            onChange={(e) => setSelectedOauthAppId(e.target.value || undefined)}
-            placeholder={selectedAppOverrideId ? "Set by the selected app override" : "oa_xxxxxxx (optional)"}
-            disabled={!!selectedAppOverrideId}
-            className="w-full px-3 py-1.5 text-sm font-mono border rounded bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
-          />
+          <div className="grid gap-y-2">
+            {workdayOauthAppId && (
+              <select
+                value={selectedOauthAppId || ""}
+                onChange={(e) => setSelectedOauthAppId(e.target.value || undefined)}
+                disabled={!!selectedAppOverrideId}
+                className="w-full px-3 py-1.5 text-sm font-mono border rounded bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+              >
+                <option value="">Pipedream default</option>
+                <option value={workdayOauthAppId}>Workday official — {workdayOauthAppId}</option>
+                {/* Keep a typed ID visible when it is neither choice */}
+                {selectedOauthAppId && selectedOauthAppId !== workdayOauthAppId && (
+                  <option value={selectedOauthAppId}>Custom — {selectedOauthAppId}</option>
+                )}
+              </select>
+            )}
+            <input
+              value={selectedOauthAppId || ""}
+              onChange={(e) => setSelectedOauthAppId(e.target.value || undefined)}
+              placeholder={selectedAppOverrideId ? "Set by the selected app override" : "oa_xxxxxxx (optional)"}
+              disabled={!!selectedAppOverrideId}
+              className="w-full px-3 py-1.5 text-sm font-mono border rounded bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500"
+            />
+          </div>
         </PropertyItem>
       )}
       {isLocalhost && selectedApp && (
