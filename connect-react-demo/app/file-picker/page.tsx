@@ -11,8 +11,8 @@ import {
 import { useServerAccounts } from "@/lib/hooks/use-server-accounts";
 import { createFrontendClient } from "@pipedream/sdk/browser";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { getAccountCredentials, getProjectId, runAction, deployTrigger } from "../actions/backendClient";
-import { queryClient, deferredTokenCallback, createClient } from "@/lib/frontend-client";
+import { getAccountCredentials, getProjectId, runAction, deployTrigger, fetchFilePickerLinkToken } from "../actions/backendClient";
+import { queryClient, createClient } from "@/lib/frontend-client";
 
 // ============================================
 // Shared Styles
@@ -964,7 +964,7 @@ function FilePickerLinkGenerator({ externalUserId }: { externalUserId: string })
     setLoading(true);
     setGeneratedUrl(null);
     try {
-      const resp = await deferredTokenCallback({
+      const resp = await fetchFilePickerLinkToken({
         externalUserId,
         ...(successRedirectUri && { successRedirectUri }),
       });

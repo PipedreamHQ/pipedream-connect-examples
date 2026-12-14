@@ -2,6 +2,16 @@
 
 import { env } from "@/lib/env";
 import { backendClient } from "@/lib/backend-client";
+import {
+  CONNECT_ACCOUNT_TOKEN,
+  FILE_PICKER_LINK_TOKEN,
+  createConnectToken,
+} from "@/lib/connect-token";
+import {
+  resolveExternalUserId,
+  requireSessionExternalUserId,
+  rotateSessionExternalUserId,
+} from "@/lib/session";
 import { isLocalHostname } from "@/lib/utils";
 import { headers } from "next/headers";
 import type {
@@ -39,30 +49,29 @@ export type ActionResult<T> =
   | { data: T; error?: undefined }
   | { data?: undefined; error: ActionError }
 
-const allowedOrigins = ([
-  process.env.VERCEL_URL,
-  process.env.VERCEL_BRANCH_URL,
-  process.env.VERCEL_PROJECT_PRODUCTION_URL,
-  ...env.PIPEDREAM_ALLOWED_ORIGINS,
-].filter(Boolean) as string[]).map((origin) => {
-  if (origin.startsWith("http")) {
-    return origin
-  }
-  return `https://${origin}`
-});
+// The demo session's external user ID (httpOnly cookie, created on first call).
+export const getDemoExternalUserId = async () => requireSessionExternalUserId()
 
-export const fetchToken = async (opts: FetchTokenOpts) => {
-  const serverClient = backendClient()
+// Starts over as a new demo user.
+export const resetDemoExternalUserId = async () => rotateSessionExternalUserId()
 
-  const resp = await serverClient.tokens.create({
-    externalUserId: opts.externalUserId,
-    allowedOrigins: allowedOrigins, // TODO set this to the correct origin
-    webhookUri: process.env.PIPEDREAM_CONNECT_WEBHOOK_URI,
-    ...(opts.successRedirectUri && { successRedirectUri: opts.successRedirectUri }),
-    scope: "connect:accounts:write connect:actions:* connect:*",
-    expiresIn: 60 * 60 // 1 hour
-  });
-  return resp
+// Token for connectAccount only (connect:accounts:write, 10 min). The
+// externalUserId in opts is ignored: the token is for the session's user.
+export const fetchToken = async (opts: Partial<FetchTokenOpts> = {}) => {
+  return createConnectToken({
+    ...CONNECT_ACCOUNT_TOKEN,
+    externalUserId: await requireSessionExternalUserId(),
+    successRedirectUri: opts.successRedirectUri,
+  })
+}
+
+// Token embedded in a file picker share link (see FILE_PICKER_LINK_TOKEN).
+export const fetchFilePickerLinkToken = async (opts: Partial<FetchTokenOpts> = {}) => {
+  return createConnectToken({
+    ...FILE_PICKER_LINK_TOKEN,
+    externalUserId: await requireSessionExternalUserId(),
+    successRedirectUri: opts.successRedirectUri,
+  })
 }
 
 const _proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>> => {
@@ -70,7 +79,7 @@ const _proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>>
 
   const baseRequest = {
     url: opts.url,
-    externalUserId: opts.externalUserId,
+    externalUserId: await resolveExternalUserId(opts.externalUserId),
     accountId: opts.accountId,
     ...(opts.headers && { headers: opts.headers }),
   }
@@ -144,19 +153,20 @@ export type GetAccountCredentialsOpts = {
 
 export const getAccountCredentials = async (opts: GetAccountCredentialsOpts) => {
   const serverClient = backendClient()
+  const externalUserId = await resolveExternalUserId(opts.externalUserId)
 
   try {
     // Use list with filters to get the account with credentials
     // This ensures we're scoped to the correct external user
     const accountsPage = await serverClient.accounts.list({
-      externalUserId: opts.externalUserId,
+      externalUserId,
       includeCredentials: true,
     })
 
     // Find the specific account by ID
     const account = accountsPage.data.find(a => a.id === opts.accountId)
     if (!account) {
-      throw new Error(`Account ${opts.accountId} not found for user ${opts.externalUserId}`)
+      throw new Error(`Account ${opts.accountId} not found for user ${externalUserId}`)
     }
 
     return account.credentials
@@ -202,9 +212,10 @@ function toActionError(prefix: string, error: any): ActionError {
 
 export const runAction = async (opts: RunActionOpts): Promise<ActionResult<any>> => {
   const serverClient = backendClient()
-  console.log("[actions.run] called", { id: opts.id, externalUserId: opts.externalUserId })
+  const externalUserId = await resolveExternalUserId(opts.externalUserId)
+  console.log("[actions.run] called", { id: opts.id, externalUserId })
   try {
-    return { data: toSerializableResult("actions.run", await serverClient.actions.run(opts)) }
+    return { data: toSerializableResult("actions.run", await serverClient.actions.run({ ...opts, externalUserId })) }
   } catch (error: any) {
     return { error: toActionError("actions.run", error) }
   }
@@ -212,9 +223,10 @@ export const runAction = async (opts: RunActionOpts): Promise<ActionResult<any>>
 
 export const deployTrigger = async (opts: DeployTriggerOpts): Promise<ActionResult<any>> => {
   const serverClient = backendClient()
-  console.log("[triggers.deploy] called", { externalUserId: opts.externalUserId })
+  const externalUserId = await resolveExternalUserId(opts.externalUserId)
+  console.log("[triggers.deploy] called", { externalUserId })
   try {
-    return { data: toSerializableResult("triggers.deploy", await serverClient.triggers.deploy(opts)) }
+    return { data: toSerializableResult("triggers.deploy", await serverClient.triggers.deploy({ ...opts, externalUserId })) }
   } catch (error: any) {
     return { error: toActionError("triggers.deploy", error) }
   }
@@ -222,10 +234,11 @@ export const deployTrigger = async (opts: DeployTriggerOpts): Promise<ActionResu
 
 export const listAccounts = async (opts: { externalUserId: string; app?: string; oauthAppId?: string }): Promise<ActionResult<any>> => {
   const serverClient = backendClient()
-  console.log("[accounts.list] called", { externalUserId: opts.externalUserId, app: opts.app, oauthAppId: opts.oauthAppId })
+  const externalUserId = await resolveExternalUserId(opts.externalUserId)
+  console.log("[accounts.list] called", { externalUserId, app: opts.app, oauthAppId: opts.oauthAppId })
   try {
     const page = await serverClient.accounts.list({
-      externalUserId: opts.externalUserId,
+      externalUserId,
       ...(opts.app && { app: opts.app }),
       ...(opts.oauthAppId && { oauthAppId: opts.oauthAppId }),
     })

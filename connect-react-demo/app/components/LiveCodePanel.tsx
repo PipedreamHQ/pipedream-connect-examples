@@ -8,6 +8,8 @@ import {
   generateComponentCode, 
   generateSetupCode, 
   generateApiCode, 
+  generateProxyCode,
+  generateServerActionsCode,
   CODE_FILES 
 } from "@/lib/code-templates"
 
@@ -49,6 +51,8 @@ export function LiveCodePanel() {
       case "current": return currentComponentCode
       case "setup": return setupCode
       case "api": return apiCode
+      case "proxy": return generateProxyCode()
+      case "actions": return generateServerActionsCode()
       default: return ""
     }
   }

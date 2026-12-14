@@ -29,6 +29,24 @@ Copy the `.env.example` file to `.env.local` and fill in the values.
 cp .env.example .env.local
 ```
 
+## How the demo calls the Connect API
+
+The browser holds as little access as possible:
+
+| Call | Where it runs | Credential |
+|---|---|---|
+| Connect an account (`connectAccount`) | Browser (Connect iframe) | Connect token: `connect:accounts:write`, 10-minute TTL, minted on click |
+| connect-react data: list/fetch apps and components, configure props, reload props, list accounts | Server proxy, `app/api/pipedream/[...path]/route.ts` | Server OAuth token |
+| Run actions, deploy triggers, Connect proxy, account credentials | Server actions, `app/actions/backendClient.ts` | Server OAuth token |
+| File picker share link (`/file-picker-link`) | Browser of the link recipient | Connect token in the link: `connect:accounts:write connect:actions:*`, 1-hour TTL |
+
+The proxy allows only the endpoints connect-react needs, and refuses all others.
+The server takes the external user ID from an httpOnly session cookie, never from the browser.
+In your app, take it from your auth session.
+Token scopes and TTLs are in `lib/connect-token.ts`.
+
+Your OAuth client must have `connect:tokens:create` and every scope the server uses, including the scopes it puts on Connect tokens.
+
 ## Run the app
 
 ```sh

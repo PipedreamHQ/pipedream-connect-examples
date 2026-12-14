@@ -60,11 +60,11 @@ function AppSelector() {
     ? `\n      webhookUrl: "${data.webhookUrl || 'https://your-app.com/webhook'}",`
     : ""
 
-  return `import { ComponentForm, useFrontendClient, useComponent } from "@pipedream/connect-react"
+  return `import { ComponentForm, useComponent } from "@pipedream/connect-react"
 import { useState } from "react"
+import { ${data.selectedComponentType === "action" ? "runAction" : "deployTrigger"} } from "./actions"
 
 function MyComponent() {
-  const frontendClient = useFrontendClient()
   const [configuredProps, setConfiguredProps] = useState(${JSON.stringify(data.configuredProps, null, 2).replace(/\n/g, '\n  ')})
 
   const { component } = useComponent({
@@ -72,8 +72,9 @@ function MyComponent() {
   })
 
   const handleSubmit = async (ctx) => {
-    const result = await frontendClient.${data.selectedComponentType === "action" ? "actions.run" : "triggers.deploy"}({
-      externalUserId: "${data.externalUserId}",
+    // Runs on your server (actions.ts). The browser never holds a token
+    // that can ${data.selectedComponentType === "action" ? "run actions" : "deploy triggers"}.
+    const result = await ${data.selectedComponentType === "action" ? "runAction" : "deployTrigger"}({
       id: "${data.componentKey}",
       configuredProps: ctx.configuredProps,${webhookUrlLine}
     })
@@ -95,24 +96,33 @@ function MyComponent() {
 }`
 }
 
-export const generateSetupCode = (externalUserId: string) => `import { FrontendClientProvider } from "@pipedream/connect-react"
+export const generateSetupCode = (externalUserId: string) => `"use client"
+
+import { FrontendClientProvider } from "@pipedream/connect-react"
 import { createFrontendClient } from "@pipedream/sdk/browser"
+
+async function fetchConnectToken() {
+  const response = await fetch("/api/connect/token", { method: "POST" })
+  return response.json() // { token, expiresAt }
+}
 
 export function ClientProvider({ children }) {
   const client = createFrontendClient({
-    projectEnvironment: process.env.NEXT_PUBLIC_PIPEDREAM_PROJECT_ENVIRONMENT,
-    tokenCallback: async ({ externalUserId }) => {
-      // Call your backend to get a Connect token for this user
-      const response = await fetch('/api/connect/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ externalUserId }),
-      })
-      const { token } = await response.json()
-      return token
-    },
-    externalUserId: "${externalUserId}", // Your user's unique ID
+    externalUserId: "${externalUserId}", // Display only: your server decides the user
+    // connect-react's API calls (apps, components, configure props, accounts)
+    // go to your server, which calls Pipedream with its own credentials.
+    // See api/pipedream/[...path]/route.ts.
+    baseUrl: "/api/pipedream",
+    // The proxy authenticates with your app's session, so no Connect token
+    // is sent for these calls.
+    tokenCallback: async () => ({ token: "unused", expiresAt: new Date(Date.now() + 864e5) }),
   })
+
+  // Connecting an account is the one step that needs a Connect token in the
+  // browser: the Connect iframe uses it. Mint it on demand.
+  const connectAccount = client.connectAccount.bind(client)
+  client.connectAccount = async (opts) =>
+    connectAccount({ ...opts, token: opts.token ?? (await fetchConnectToken()).token })
 
   return (
     <FrontendClientProvider client={client}>
@@ -121,29 +131,100 @@ export function ClientProvider({ children }) {
   )
 }`
 
-export const generateApiCode = (externalUserId: string) => `import { NextRequest, NextResponse } from 'next/server'
-import { createBackendClient } from '@pipedream/sdk/server'
+const backendClientCode = `import { PipedreamClient } from "@pipedream/sdk"
 
-const pd = createBackendClient({
+const pd = new PipedreamClient({
   clientId: process.env.PIPEDREAM_CLIENT_ID!,
   clientSecret: process.env.PIPEDREAM_CLIENT_SECRET!,
   projectEnvironment: process.env.PIPEDREAM_PROJECT_ENVIRONMENT!,
   projectId: process.env.PIPEDREAM_PROJECT_ID!,
-})
+})`
 
-export async function POST(request: NextRequest) {
-  const { externalUserId } = await request.json()
+export const generateApiCode = (_externalUserId: string) => `import { NextResponse } from "next/server"
+${backendClientCode}
 
-  // Generate a Connect token for this user
-  const { token } = await pd.createConnectToken({
-    external_user_id: externalUserId,
-    allowed_origins: [
-      'http://localhost:3000',
-      'https://your-app.com',
-    ],
+export async function POST() {
+  // Take the user from your auth session, never from the request body
+  const externalUserId = await getCurrentUserId()
+
+  const { token, expiresAt } = await pd.tokens.create({
+    externalUserId,
+    // Only what the browser does with the token: connect an account
+    scope: "connect:accounts:write",
+    // Minted on click, used right away. Long enough for a slow OAuth login
+    // or for the user to find an API key.
+    expiresIn: 10 * 60,
+    allowedOrigins: ["https://your-app.com"],
   })
 
-  return NextResponse.json({ token })
+  return NextResponse.json({ token, expiresAt })
+}`
+
+export const generateProxyCode = () => `import { NextRequest, NextResponse } from "next/server"
+${backendClientCode}
+
+// Only the endpoints connect-react needs. Running actions, deploying
+// triggers and the Connect proxy are not reachable from the browser.
+const RULES = [
+  { method: "GET", pattern: /^apps(\\/[\\w.-]+)?$/ },
+  { method: "GET", pattern: /^components(\\/[\\w.-]+)?$/, project: true },
+  { method: "POST", pattern: /^components\\/(configure|props)$/, project: true, user: "body" },
+  { method: "GET", pattern: /^accounts$/, project: true, user: "query" },
+]
+
+async function handle(req: NextRequest) {
+  // /api/pipedream/v1/connect/<project?>/<path>
+  const segments = req.nextUrl.pathname.split("/").filter(Boolean).slice(4)
+  if (segments[0]?.startsWith("proj_")) segments.shift()
+  const path = segments.join("/")
+  const rule = RULES.find((r) => r.method === req.method && r.pattern.test(path))
+  if (!rule) return NextResponse.json({ error: "Not allowed" }, { status: 403 })
+
+  // The user comes from your session, never from the browser
+  const externalUserId = await getCurrentUserId()
+
+  const url = new URL(
+    rule.project ? \`/v1/connect/\${process.env.PIPEDREAM_PROJECT_ID}/\${path}\` : \`/v1/connect/\${path}\`,
+    "https://api.pipedream.com",
+  )
+  req.nextUrl.searchParams.forEach((v, k) => {
+    if (k !== "external_user_id" && k !== "include_credentials") url.searchParams.append(k, v)
+  })
+  if (rule.user === "query") url.searchParams.set("external_user_id", externalUserId)
+
+  let body
+  if (req.method === "POST") {
+    body = JSON.stringify({ ...(await req.json()), external_user_id: externalUserId })
+  }
+
+  const resp = await fetch(url, {
+    method: req.method,
+    headers: {
+      Authorization: \`Bearer \${await pd.rawAccessToken}\`,
+      "Content-Type": "application/json",
+      "x-pd-environment": process.env.PIPEDREAM_PROJECT_ENVIRONMENT!,
+    },
+    body,
+  })
+  return new NextResponse(resp.body, { status: resp.status })
+}
+
+export const GET = handle
+export const POST = handle`
+
+export const generateServerActionsCode = () => `"use server"
+
+${backendClientCode}
+
+// The user comes from your session, never from the caller.
+export async function runAction(opts: { id: string; configuredProps: Record<string, unknown> }) {
+  const externalUserId = await getCurrentUserId()
+  return pd.actions.run({ ...opts, externalUserId })
+}
+
+export async function deployTrigger(opts: { id: string; configuredProps: Record<string, unknown>; webhookUrl?: string }) {
+  const externalUserId = await getCurrentUserId()
+  return pd.triggers.deploy({ ...opts, externalUserId })
 }`
 
 export const CODE_FILES = [
@@ -156,13 +237,25 @@ export const CODE_FILES = [
   {
     id: "setup",
     name: "ClientProvider.tsx",
-    description: "Provider component that configures the Pipedream SDK and wraps your app",
+    description: "Provider that points connect-react at your server and mints a Connect token only to connect accounts",
     icon: "⚙️"
+  },
+  {
+    id: "actions",
+    name: "actions.ts",
+    description: "Server actions that run actions and deploy triggers for the signed-in user",
+    icon: "🖥️"
+  },
+  {
+    id: "proxy",
+    name: "api/pipedream/[...path]/route.ts",
+    description: "Server proxy for connect-react's API calls, limited to the endpoints it needs",
+    icon: "🛡️"
   },
   {
     id: "api",
     name: "api/connect/token/route.ts",
-    description: "Backend API endpoint that securely generates Connect tokens for frontend authentication",
+    description: "Backend endpoint that mints a short-lived Connect token scoped to connecting accounts",
     icon: "🔗"
   }
 ] as const
