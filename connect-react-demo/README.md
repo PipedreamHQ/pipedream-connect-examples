@@ -37,8 +37,7 @@ The browser holds as little access as possible:
 |---|---|---|
 | Connect an account (`connectAccount`) | Browser (Connect iframe) | Connect token: `connect:accounts:write`, 10-minute TTL, minted on click |
 | connect-react data: list/fetch apps and components, configure props, reload props, list accounts | Server proxy, `app/api/pipedream/[...path]/route.ts` | Server OAuth token |
-| Run actions, deploy triggers, Connect proxy, account credentials | Server actions, `app/actions/backendClient.ts` | Server OAuth token |
-| File picker share link (`/file-picker-link`) | Browser of the link recipient | Connect token in the link: `connect:accounts:write connect:actions:*`, 1-hour TTL |
+| Run actions, deploy triggers, Connect proxy | Server actions, `app/actions/backendClient.ts` | Server OAuth token |
 
 The proxy allows only the endpoints connect-react needs, and refuses all others.
 The server takes the external user ID from an httpOnly session cookie, never from the browser.

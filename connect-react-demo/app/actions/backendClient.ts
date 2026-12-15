@@ -4,7 +4,6 @@ import { env } from "@/lib/env";
 import { backendClient } from "@/lib/backend-client";
 import {
   CONNECT_ACCOUNT_TOKEN,
-  FILE_PICKER_LINK_TOKEN,
   createConnectToken,
 } from "@/lib/connect-token";
 import {
@@ -60,15 +59,6 @@ export const resetDemoExternalUserId = async () => rotateSessionExternalUserId()
 export const fetchToken = async (opts: Partial<FetchTokenOpts> = {}) => {
   return createConnectToken({
     ...CONNECT_ACCOUNT_TOKEN,
-    externalUserId: await requireSessionExternalUserId(),
-    successRedirectUri: opts.successRedirectUri,
-  })
-}
-
-// Token embedded in a file picker share link (see FILE_PICKER_LINK_TOKEN).
-export const fetchFilePickerLinkToken = async (opts: Partial<FetchTokenOpts> = {}) => {
-  return createConnectToken({
-    ...FILE_PICKER_LINK_TOKEN,
     externalUserId: await requireSessionExternalUserId(),
     successRedirectUri: opts.successRedirectUri,
   })
@@ -146,36 +136,6 @@ export const validateConnectToken = async (opts: {
   })
 }
 
-export type GetAccountCredentialsOpts = {
-  externalUserId: string
-  accountId: string
-}
-
-export const getAccountCredentials = async (opts: GetAccountCredentialsOpts) => {
-  const serverClient = backendClient()
-  const externalUserId = await resolveExternalUserId(opts.externalUserId)
-
-  try {
-    // Use list with filters to get the account with credentials
-    // This ensures we're scoped to the correct external user
-    const accountsPage = await serverClient.accounts.list({
-      externalUserId,
-      includeCredentials: true,
-    })
-
-    // Find the specific account by ID
-    const account = accountsPage.data.find(a => a.id === opts.accountId)
-    if (!account) {
-      throw new Error(`Account ${opts.accountId} not found for user ${externalUserId}`)
-    }
-
-    return account.credentials
-  } catch (error: any) {
-    console.error("Failed to get account credentials:", error)
-    throw new Error(error.message || "Failed to get account credentials")
-  }
-}
-
 // Strip undefined values and class instances so Next.js can serialize the
 // server action response. JSON round-trip is the simplest safe way to do this.
 function toSerializableResult<T>(prefix: string, value: T): T {
@@ -247,8 +207,6 @@ export const listAccounts = async (opts: { externalUserId: string; app?: string;
     return { error: toActionError("accounts.list", error) }
   }
 }
-
-export const getProjectId = async () => env.PIPEDREAM_PROJECT_ID
 
 // App overrides — local dev only. These mutate project config (overrides, OAuth
 // clients), so refuse unless the request itself came to localhost. The client-side
@@ -362,46 +320,3 @@ export const setAllowedEmailDomains = async (domains: string[] | null) =>
 export const setSkipMissingEmail = async (skip: boolean) =>
   localOnly("projects.skipMissingEmail.set", () =>
     projectRequest("PATCH", { skip_missing_email: skip }))
-
-export type PostCallbackOpts = {
-  callbackUri: string
-  resourceProvider: string
-  selectedFiles: Array<{
-    name: string
-    description?: string
-    file_id: string
-    web_url?: string
-  }>
-  metadata: {
-    skill_id: string
-    agent_id: string
-    external_user_id: string
-    auth_provision_id: string
-  }
-  configuredProps: Record<string, unknown>
-}
-
-export const postToCallback = async (opts: PostCallbackOpts) => {
-  try {
-    const resp = await fetch(opts.callbackUri, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        resource_provider: opts.resourceProvider,
-        selected_files: opts.selectedFiles,
-        metadata: {
-          ...opts.metadata,
-          pipedream_project_id: env.PIPEDREAM_PROJECT_ID,
-        },
-        configured_props: opts.configuredProps,
-      }),
-    })
-
-    if (!resp.ok) {
-      console.warn(`Callback POST failed with status ${resp.status}`)
-    }
-  } catch (error: any) {
-    console.error("Failed to post to callback:", error)
-    // Don't throw - this is fire-and-forget
-  }
-}

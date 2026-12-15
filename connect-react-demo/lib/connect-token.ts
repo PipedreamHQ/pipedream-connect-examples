@@ -8,7 +8,7 @@ import { env } from "@/lib/env"
 // app/actions/backendClient.ts.
 // https://pipedream.com/docs/connect/api-reference/authentication#connect-token-scopes
 
-// Main demo + file picker pages: the browser only opens the Connect iframe.
+// The browser only opens the Connect iframe.
 //
 // TTL: the token is minted when the user clicks Connect and used right away.
 // It must stay valid until the account is created. For OAuth apps, Pipedream
@@ -19,16 +19,6 @@ import { env } from "@/lib/env"
 export const CONNECT_ACCOUNT_TOKEN = {
   scope: "connect:accounts:write",
   expiresIn: 10 * 60,
-} as const
-
-// File picker share link: the link carries the token to another browser that
-// has no session with this server, so that page calls the Connect API with
-// the token. It connects an account and configures the file picker's props
-// (connect:actions:* is the only scope that allows configureProp). The link
-// must stay usable until the recipient opens it.
-export const FILE_PICKER_LINK_TOKEN = {
-  scope: "connect:accounts:write connect:actions:*",
-  expiresIn: 60 * 60,
 } as const
 
 const allowedOrigins = ([
