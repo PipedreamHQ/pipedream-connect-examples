@@ -15,16 +15,17 @@ import { isLocalHostname } from "@/lib/utils"
 // times, so a copied cookie stops working even if the browser keeps it.
 const COOKIE_NAME = "pd_demo_external_user_id"
 const COOKIE_PATH = "/connect/demo" // next.config.mjs basePath
-// Idle timeout: each server action or proxy call sets the cookie again with a
-// new maxAge, so the session ends after 1 hour without use.
+// Idle timeout: server actions and proxy calls set the cookie again with a new
+// maxAge, so the session ends after 1 hour without use.
 const MAX_AGE_SECONDS = 60 * 60
+// Set the cookie again only when it is older than this. A cookie set in a
+// server action makes Next.js render the page again, so do not do it on each
+// call. The idle timeout is thus between 55 and 60 minutes.
+const REFRESH_AFTER_SECONDS = 5 * 60
 // Absolute limit, however active the session is. The cleanup job
 // (scripts/cleanup-demo-users.mjs) deletes demo external users created more
 // than this long ago, so it never deletes a live session's accounts.
 export const SESSION_MAX_LIFETIME_SECONDS = 24 * 60 * 60
-
-// Set to pin one external user ID for local debugging (read on the server).
-const overrideId = () => process.env.NEXT_PUBLIC_EXTERNAL_USER_ID || undefined
 
 // Signing key derived from the existing client secret, so the demo needs no
 // new env var. The label keeps this key separate from other uses of the secret.
@@ -42,7 +43,7 @@ function sign(payload: string): string {
 
 const nowSeconds = () => Math.floor(Date.now() / 1000)
 
-type Session = { id: string; createdAt: number }
+type Session = { id: string; createdAt: number; issuedAt: number }
 
 // Returns the session if the cookie value has a valid signature, was issued
 // within the idle timeout and was created within the absolute limit.
@@ -66,17 +67,15 @@ function verify(value: string | undefined): Session | undefined {
   if (!id || !valid(issuedAt, MAX_AGE_SECONDS) || !valid(createdAt, SESSION_MAX_LIFETIME_SECONDS)) {
     return undefined
   }
-  return { id, createdAt }
+  return { id, createdAt, issuedAt }
 }
-
-const newSession = (): Session => ({ id: `demo-${uuid()}`, createdAt: nowSeconds() })
 
 export async function isLocalRequest(): Promise<boolean> {
   const host = ((await headers()).get("host") ?? "").split(":")[0]
   return isLocalHostname(host)
 }
 
-async function writeCookie({ id, createdAt }: Session) {
+async function writeCookie(id: string, createdAt: number) {
   const local = await isLocalRequest()
   const now = nowSeconds()
   const payload = `${id}.${createdAt}.${now}`
@@ -89,46 +88,17 @@ async function writeCookie({ id, createdAt }: Session) {
   })
 }
 
-// Reads the session's external user ID. A missing, malformed or badly signed
-// cookie means no session. Pass create: true only from a server action or
-// route handler, because only those can set cookies; it then makes a new
-// session if needed, and else refreshes the idle timeout.
-export async function getSessionExternalUserId(
-  { create = false }: { create?: boolean } = {},
-): Promise<string | undefined> {
-  const pinned = overrideId()
+// Returns the session's external user ID. A missing, malformed, badly signed
+// or expired cookie starts a new session. Call only from a server action or
+// route handler, because only those can set cookies.
+export async function sessionExternalUserId(): Promise<string> {
+  // Set to pin one external user ID for local debugging (read on the server).
+  const pinned = process.env.NEXT_PUBLIC_EXTERNAL_USER_ID
   if (pinned) return pinned
 
-  const existing = verify((await cookies()).get(COOKIE_NAME)?.value)
-  if (!create) return existing?.id
-
-  const session = existing ?? newSession()
-  await writeCookie(session)
-  return session.id
-}
-
-export async function requireSessionExternalUserId(): Promise<string> {
-  const id = await getSessionExternalUserId({ create: true })
-  if (!id) throw new Error("No demo session")
+  const session = verify((await cookies()).get(COOKIE_NAME)?.value)
+  if (session && nowSeconds() - session.issuedAt < REFRESH_AFTER_SECONDS) return session.id
+  const id = session?.id ?? `demo-${uuid()}`
+  await writeCookie(id, session?.createdAt ?? nowSeconds())
   return id
-}
-
-export async function rotateSessionExternalUserId(): Promise<string> {
-  const pinned = overrideId()
-  if (pinned) return pinned
-  const session = newSession()
-  await writeCookie(session)
-  return session.id
-}
-
-// Server actions keep their externalUserId parameter, but the value is not
-// trusted: the session's ID is used instead. On
-// localhost only, a different requested ID is honored, so you can debug
-// against an existing external user (for example in the proxy request builder).
-export async function resolveExternalUserId(requested?: string): Promise<string> {
-  const sessionId = await requireSessionExternalUserId()
-  if (requested && requested !== sessionId && (await isLocalRequest())) {
-    return requested
-  }
-  return sessionId
 }

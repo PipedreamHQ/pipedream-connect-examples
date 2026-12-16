@@ -1,8 +1,8 @@
 "use client"
 
-import { useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AppStateProvider } from "@/lib/app-state"
-import { useStableUuid } from "@/lib/stable-uuid"
+import { ensureDemoSession } from "@/app/actions/backendClient"
 import { FrontendClientProvider } from "@pipedream/connect-react"
 import {
   type PipedreamEnvironment,
@@ -17,7 +17,14 @@ function DemoWithLoading({ isLoading }: { isLoading: boolean }) {
 }
 
 const ClientProviderWithLogger = () => {
-  const [externalUserId] = useStableUuid()
+  // Wait for the session cookie before connect-react renders, so its first
+  // parallel API calls do not each start a new session.
+  const [hasSession, setHasSession] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    ensureDemoSession().then(() => { if (!cancelled) setHasSession(true) })
+    return () => { cancelled = true }
+  }, [])
   const logger = useSDKLogger()
 
   const frontendHost = process.env.NEXT_PUBLIC_PIPEDREAM_FRONTEND_HOST
@@ -25,17 +32,16 @@ const ClientProviderWithLogger = () => {
   const projectEnvironment = process.env.NEXT_PUBLIC_PIPEDREAM_PROJECT_ENVIRONMENT as ProjectEnvironment
 
   const client = useMemo(() => {
-    if (!externalUserId) return null
+    if (!hasSession) return null
     return createLoggedFrontendClient(
       withAppOverride(createConnectClient({
         ...(frontendHost && { frontendHost }),
         ...(environment && { environment }),
         ...(projectEnvironment && { projectEnvironment }),
-        externalUserId,
       })),
       logger
     )
-  }, [externalUserId, frontendHost, environment, projectEnvironment, logger])
+  }, [hasSession, frontendHost, environment, projectEnvironment, logger])
 
   if (!client) {
     return <DemoWithLoading isLoading={true} />

@@ -1,18 +1,9 @@
 "use server"
 
 import { env } from "@/lib/env";
-import { backendClient } from "@/lib/backend-client";
-import {
-  CONNECT_ACCOUNT_TOKEN,
-  createConnectToken,
-} from "@/lib/connect-token";
-import {
-  resolveExternalUserId,
-  requireSessionExternalUserId,
-  rotateSessionExternalUserId,
-} from "@/lib/session";
-import { isLocalHostname } from "@/lib/utils";
-import { headers } from "next/headers";
+import { backendClient, CONNECT_API_BASE_URL, connectApiFetch } from "@/lib/backend-client";
+import { createConnectToken } from "@/lib/connect-token";
+import { isLocalRequest, sessionExternalUserId } from "@/lib/session";
 import type {
   RunActionOpts,
   DeployTriggerOpts,
@@ -24,13 +15,10 @@ import type {
   UpdateOauthAppOpts,
 } from "@pipedream/sdk";
 
-export type FetchTokenOpts = {
-  externalUserId: string
-  successRedirectUri?: string
-}
+// Server actions take no external user ID: they act for the session's user
+// (lib/session.ts).
 
 export type ProxyRequestOpts = {
-  externalUserId: string
   accountId: string
   url: string
   method: string
@@ -48,28 +36,23 @@ export type ActionResult<T> =
   | { data: T; error?: undefined }
   | { data?: undefined; error: ActionError }
 
-// The demo session's external user ID (httpOnly cookie, created on first call).
-export const getDemoExternalUserId = async () => requireSessionExternalUserId()
-
-// Starts over as a new demo user.
-export const resetDemoExternalUserId = async () => rotateSessionExternalUserId()
-
-// Token for connectAccount only (connect:accounts:write, 10 min). The
-// externalUserId in opts is ignored: the token is for the session's user.
-export const fetchToken = async (opts: Partial<FetchTokenOpts> = {}) => {
-  return createConnectToken({
-    ...CONNECT_ACCOUNT_TOKEN,
-    externalUserId: await requireSessionExternalUserId(),
-    successRedirectUri: opts.successRedirectUri,
-  })
+// Creates the session cookie, or refreshes it. The browser calls this once
+// before connect-react renders, so its first parallel API calls share one
+// session. The ID stays on the server.
+export const ensureDemoSession = async (): Promise<void> => {
+  await sessionExternalUserId()
 }
 
-const _proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>> => {
+// Token for connectAccount only (connect:accounts:write, 10 min), for the
+// session's user.
+export const fetchToken = async () => createConnectToken(await sessionExternalUserId())
+
+export const proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>> => {
   const serverClient = backendClient()
 
   const baseRequest = {
     url: opts.url,
-    externalUserId: await resolveExternalUserId(opts.externalUserId),
+    externalUserId: await sessionExternalUserId(),
     accountId: opts.accountId,
     ...(opts.headers && { headers: opts.headers }),
   }
@@ -120,8 +103,6 @@ const _proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>>
   }
 }
 
-export const proxyRequest = _proxyRequest
-
 export const validateConnectToken = async (opts: {
   token: string
   appId: string
@@ -170,57 +151,51 @@ function toActionError(prefix: string, error: any): ActionError {
   }
 }
 
-export const runAction = async (opts: RunActionOpts): Promise<ActionResult<any>> => {
-  const serverClient = backendClient()
-  const externalUserId = await resolveExternalUserId(opts.externalUserId)
-  console.log("[actions.run] called", { id: opts.id, externalUserId })
-  try {
-    return { data: toSerializableResult("actions.run", await serverClient.actions.run({ ...opts, externalUserId })) }
-  } catch (error: any) {
-    return { error: toActionError("actions.run", error) }
-  }
-}
-
-export const deployTrigger = async (opts: DeployTriggerOpts): Promise<ActionResult<any>> => {
-  const serverClient = backendClient()
-  const externalUserId = await resolveExternalUserId(opts.externalUserId)
-  console.log("[triggers.deploy] called", { externalUserId })
-  try {
-    return { data: toSerializableResult("triggers.deploy", await serverClient.triggers.deploy({ ...opts, externalUserId })) }
-  } catch (error: any) {
-    return { error: toActionError("triggers.deploy", error) }
-  }
-}
-
-export const listAccounts = async (opts: { externalUserId: string; app?: string; oauthAppId?: string }): Promise<ActionResult<any>> => {
-  const serverClient = backendClient()
-  const externalUserId = await resolveExternalUserId(opts.externalUserId)
-  console.log("[accounts.list] called", { externalUserId, app: opts.app, oauthAppId: opts.oauthAppId })
-  try {
-    const page = await serverClient.accounts.list({
-      externalUserId,
-      ...(opts.app && { app: opts.app }),
-      ...(opts.oauthAppId && { oauthAppId: opts.oauthAppId }),
-    })
-    return { data: toSerializableResult("accounts.list", page.data) }
-  } catch (error: any) {
-    return { error: toActionError("accounts.list", error) }
-  }
-}
-
-// App overrides — local dev only. These mutate project config (overrides, OAuth
-// clients), so refuse unless the request itself came to localhost. The client-side
-// hostname check only hides the UI; this is what actually blocks a deployed build.
-async function localOnly<T>(prefix: string, fn: () => Promise<T>): Promise<ActionResult<T>> {
-  const host = ((await headers()).get("host") ?? "").split(":")[0]
-  if (!isLocalHostname(host)) {
-    return { error: { message: `${prefix} is only available on localhost`, status: 403 } }
-  }
+async function toActionResult<T>(prefix: string, fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
     return { data: toSerializableResult(prefix, await fn()) }
   } catch (error: any) {
     return { error: toActionError(prefix, error) }
   }
+}
+
+// Runs fn for the session's external user.
+async function forSessionUser<T>(
+  prefix: string,
+  details: Record<string, unknown>,
+  fn: (externalUserId: string) => Promise<T>,
+): Promise<ActionResult<T>> {
+  const externalUserId = await sessionExternalUserId()
+  console.log(`[${prefix}] called`, { externalUserId, ...details })
+  return toActionResult(prefix, () => fn(externalUserId))
+}
+
+export const runAction = async (opts: Omit<RunActionOpts, "externalUserId">) =>
+  forSessionUser("actions.run", { id: opts.id }, (externalUserId) =>
+    backendClient().actions.run({ ...opts, externalUserId }))
+
+export const deployTrigger = async (opts: Omit<DeployTriggerOpts, "externalUserId">) =>
+  forSessionUser("triggers.deploy", {}, (externalUserId) =>
+    backendClient().triggers.deploy({ ...opts, externalUserId }))
+
+export const listAccounts = async (opts: { app?: string; oauthAppId?: string }) =>
+  forSessionUser("accounts.list", opts, async (externalUserId) => {
+    const page = await backendClient().accounts.list({
+      externalUserId,
+      ...(opts.app && { app: opts.app }),
+      ...(opts.oauthAppId && { oauthAppId: opts.oauthAppId }),
+    })
+    return page.data
+  })
+
+// App overrides — local dev only. These mutate project config (overrides, OAuth
+// clients), so refuse unless the request itself came to localhost. The client-side
+// hostname check only hides the UI; this is what actually blocks a deployed build.
+async function localOnly<T>(prefix: string, fn: () => Promise<T>): Promise<ActionResult<T>> {
+  if (!(await isLocalRequest())) {
+    return { error: { message: `${prefix} is only available on localhost`, status: 403 } }
+  }
+  return toActionResult(prefix, fn)
 }
 
 export type AppCustomField = {
@@ -282,17 +257,9 @@ export const updateOauthApp = async (id: string, opts: UpdateOauthAppOpts) =>
 // model `allowed_email_domains` yet (projects.update strips unknown keys), so hit
 // the REST API directly. Move to the SDK once it supports the field.
 async function projectRequest(method: "GET" | "PATCH", body?: unknown) {
-  const host = env.PIPEDREAM_API_HOST || "api.pipedream.com"
-  const baseUrl = host.startsWith("http") ? host : `https://${host}`
-  const resp = await fetch(`${baseUrl}/v1/connect/projects/${env.PIPEDREAM_PROJECT_ID}`, {
+  const resp = await connectApiFetch(`/v1/connect/projects/${env.PIPEDREAM_PROJECT_ID}`, {
     method,
-    headers: {
-      Authorization: `Bearer ${await backendClient().rawAccessToken}`,
-      "Content-Type": "application/json",
-      "x-pd-environment": env.PIPEDREAM_PROJECT_ENVIRONMENT,
-    },
     ...(body !== undefined && { body: JSON.stringify(body) }),
-    cache: "no-store",
   })
   const text = await resp.text()
   let data: any = text
@@ -301,7 +268,7 @@ async function projectRequest(method: "GET" | "PATCH", body?: unknown) {
   // Accept either a bare project or a { data: project } envelope
   const project = data?.data ?? data
   return {
-    apiHost: baseUrl,
+    apiHost: CONNECT_API_BASE_URL,
     allowedEmailDomains: (project?.allowed_email_domains ?? null) as string[] | null,
     skipMissingEmail: Boolean(project?.skip_missing_email),
   }

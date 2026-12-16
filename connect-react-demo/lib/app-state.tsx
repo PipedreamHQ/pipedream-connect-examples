@@ -70,7 +70,6 @@ const useAppStateProviderValue = () => {
   }
 
   // Proxy-specific state (declared early so resetProxyState can reference them)
-  const [editableExternalUserId, setEditableExternalUserId] = useState<string>(externalUserId)
   const [accountId, setAccountId] = useState<string>("")
   const [proxyUrl, setProxyUrl] = useState<string>("")
   const [proxyMethod, setProxyMethod] = useState<string>("GET")
@@ -251,8 +250,6 @@ const useAppStateProviderValue = () => {
     setEnableDebugging,
 
     // Proxy-specific exports
-    editableExternalUserId,
-    setEditableExternalUserId,
     accountId,
     setAccountId,
     proxyUrl,

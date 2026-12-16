@@ -1,18 +1,10 @@
-// The server owns the session's external user ID (`demo-<uuid>`). The SDK
-// debugger shows request and response payloads, so mask the ID there: by key
-// (any value), by the `external_user_id` query param, and by the
-// `demo-<uuid>` pattern (anywhere in a string).
+// The browser sends only a placeholder external user ID, but some responses
+// echo the session's real ID (`demo-<uuid>`), for example the `externalId` of
+// each account in accounts.list. Mask it in the SDK debugger and terminal.
 const DEMO_EXTERNAL_USER_ID = /demo-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
-const EXTERNAL_USER_ID_KEYS = new Set(["externalUserId", "external_user_id"])
-const SESSION_USER_LABEL = "<session user>"
-
-const EXTERNAL_USER_ID_QUERY_PARAM = /([?&]external_user_id=)[^&#\s"]*/g
-
 export const maskDemoExternalUserIds = (value: string): string =>
-  value
-    .replace(DEMO_EXTERNAL_USER_ID, SESSION_USER_LABEL)
-    .replace(EXTERNAL_USER_ID_QUERY_PARAM, `$1${SESSION_USER_LABEL}`)
+  value.replace(DEMO_EXTERNAL_USER_ID, "<session user>")
 
 /**
  * Custom formatter that displays objects without quotes for cleaner readability in SDK debugger
@@ -53,11 +45,8 @@ export const formatPayload = (obj: any, indent = 0): string => {
     if (entries.length === 0) return '{}'
 
     const items = entries.map(([key, value]) => {
-      const formattedValue = EXTERNAL_USER_ID_KEYS.has(key) && typeof value === 'string'
-        ? `"${SESSION_USER_LABEL}"`
-        : formatPayload(value, indent + 1)
       // Remove quotes from keys for cleaner display
-      return `${innerSpaces}${key}: ${formattedValue}`
+      return `${innerSpaces}${key}: ${formatPayload(value, indent + 1)}`
     }).join(',\n')
 
     return `{\n${items}\n${spaces}}`

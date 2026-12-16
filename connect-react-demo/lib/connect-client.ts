@@ -31,7 +31,12 @@ const deferredFetchToken = () =>
     setTimeout(() => fetchToken().then(resolve, reject), 0)
   })
 
-export type ConnectClientOpts = Omit<PipedreamClientOpts, "tokenCallback" | "baseUrl">
+// The proxy and server actions take the external user ID from the session
+// cookie, so the browser never knows the real ID. The SDK and connect-react
+// still need a value: this placeholder, which the server replaces.
+export const SESSION_EXTERNAL_USER_ID = "session"
+
+export type ConnectClientOpts = Omit<PipedreamClientOpts, "tokenCallback" | "baseUrl" | "externalUserId">
 
 // Browser client for connect-react. Only connectAccount uses a Connect token,
 // minted on demand with connect:accounts:write and a short TTL.
@@ -42,6 +47,7 @@ export type ConnectClientOpts = Omit<PipedreamClientOpts, "tokenCallback" | "bas
 export function createConnectClient(opts: ConnectClientOpts): PipedreamClient {
   const clientOpts: PipedreamClientOpts = {
     ...opts,
+    externalUserId: SESSION_EXTERNAL_USER_ID,
     baseUrl: CONNECT_API_PROXY_BASE_URL,
     tokenCallback: proxyTokenCallback,
   }

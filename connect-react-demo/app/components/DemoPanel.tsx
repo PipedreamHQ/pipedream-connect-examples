@@ -17,9 +17,7 @@ function ProxyConnectFlow({
   selectedScopeProfile,
   oauthAppId,
   frontendClient,
-  externalUserId,
   setAccountId,
-  setEditableExternalUserId,
   sdkErrors,
   setSdkErrors,
 }: {
@@ -27,9 +25,7 @@ function ProxyConnectFlow({
   selectedScopeProfile: string | undefined
   oauthAppId?: string
   frontendClient: ReturnType<typeof useFrontendClient>
-  externalUserId: string
   setAccountId: (id: string) => void
-  setEditableExternalUserId: (id: string) => void
   sdkErrors: SDKError | undefined
   setSdkErrors: (error: SDKError | undefined) => void
 }) {
@@ -37,7 +33,6 @@ function ProxyConnectFlow({
 
   // Fetch accounts for the selected app
   const { accounts, isLoading: isLoadingAccounts, refetch: refetchAccounts } = useServerAccounts({
-    externalUserId,
     app: selectedApp?.nameSlug,
     oauthAppId,
     enabled: !!selectedApp,
@@ -56,7 +51,6 @@ function ProxyConnectFlow({
           console.log('🎉 Account connected successfully!', { accountId: id })
           await refetchAccounts()
           setAccountId(id)
-          setEditableExternalUserId(externalUserId)
         },
         onError: (error: Error) => {
           console.error('Connection failed:', error)
@@ -109,7 +103,6 @@ export const DemoPanel = () => {
     selectedScopeProfile,
     selectedOauthAppId,
     setAccountId,
-    setEditableExternalUserId,
   } = useAppState()
 
   const { addCall, updateCall } = useSDKLogger()
@@ -165,8 +158,8 @@ export const DemoPanel = () => {
 
     const method = selectedComponentType === "action" ? "actions.run" : "triggers.deploy"
     const request = selectedComponentType === "action"
-      ? { externalUserId, id: selectedComponentKey, configuredProps, ...(dynamicPropsId && { dynamicPropsId }), ...(needsStash && { stashId: "" as const }) }
-      : { externalUserId, id: selectedComponentKey, configuredProps, ...(webhookUrl && { webhookUrl }), ...(dynamicPropsId && { dynamicPropsId }) }
+      ? { id: selectedComponentKey, configuredProps, ...(dynamicPropsId && { dynamicPropsId }), ...(needsStash && { stashId: "" as const }) }
+      : { id: selectedComponentKey, configuredProps, ...(webhookUrl && { webhookUrl }), ...(dynamicPropsId && { dynamicPropsId }) }
 
     const startTime = Date.now()
     const callId = addCall({ method, timestamp: new Date(), request, status: "pending" })
@@ -250,9 +243,7 @@ export const DemoPanel = () => {
                       selectedScopeProfile={selectedScopeProfile}
                       oauthAppId={selectedOauthAppId}
                       frontendClient={frontendClient}
-                      externalUserId={externalUserId}
                       setAccountId={setAccountId}
-                      setEditableExternalUserId={setEditableExternalUserId}
                       sdkErrors={sdkErrors}
                       setSdkErrors={setSdkErrors}
                     />

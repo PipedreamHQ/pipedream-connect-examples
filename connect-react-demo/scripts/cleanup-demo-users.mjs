@@ -19,6 +19,7 @@ const DEMO_ID = /^demo-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 // Must be at least SESSION_MAX_LIFETIME_SECONDS in lib/session.ts.
 const MIN_AGE_MS = 25 * 60 * 60 * 1000
 const PAGE_SIZE = 100
+const DELETE_CONCURRENCY = 5
 
 const dryRun = process.argv.includes("--dry-run")
 const maxDeletions = Number(process.env.MAX_DELETIONS ?? 1000)
@@ -94,19 +95,24 @@ console.log(
 let deleted = 0
 let failed = 0
 if (!dryRun) {
-  for (const externalId of batch) {
-    const res = await fetch(`${base}/${encodeURIComponent(externalId)}`, {
-      method: "DELETE",
-      headers,
-    })
-    // 404: already gone, which is the goal.
-    if (res.ok || res.status === 404) {
-      deleted++
-    } else {
-      failed++
-      console.error(`Delete ${externalId} failed: HTTP ${res.status}`)
+  // The workers share one iterator, so each ID is deleted once.
+  const queue = batch.values()
+  const worker = async () => {
+    for (const externalId of queue) {
+      const res = await fetch(`${base}/${encodeURIComponent(externalId)}`, {
+        method: "DELETE",
+        headers,
+      })
+      // 404: already gone, which is the goal.
+      if (res.ok || res.status === 404) {
+        deleted++
+      } else {
+        failed++
+        console.error(`Delete ${externalId} failed: HTTP ${res.status}`)
+      }
     }
   }
+  await Promise.all(Array.from({ length: DELETE_CONCURRENCY }, worker))
   console.log(`Deleted ${deleted}, failed ${failed}.`)
 }
 

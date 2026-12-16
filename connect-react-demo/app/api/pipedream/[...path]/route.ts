@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server"
-import { backendClient } from "@/lib/backend-client"
+import { connectApiFetch } from "@/lib/backend-client"
 import { env } from "@/lib/env"
-import { requireSessionExternalUserId } from "@/lib/session"
+import { sessionExternalUserId } from "@/lib/session"
 
 // Server-side proxy for the Connect API calls that @pipedream/connect-react
 // makes. The browser SDK client points its baseUrl here (lib/connect-client.ts)
@@ -21,7 +21,7 @@ const ROUTE_PREFIX = "/api/pipedream/" // nextUrl.pathname excludes the basePath
 
 type Rule = {
   method: "GET" | "POST"
-  // Matches the path after /v1/connect/, with the project ID segment removed.
+  // Matches the path after /v1/connect/.
   pattern: RegExp
   // Where the external user ID goes, for endpoints that act for a user.
   user?: "query" | "body"
@@ -47,11 +47,6 @@ const SAFE_SEGMENT = /^[A-Za-z0-9_.-]+$/
 // Query parameters the browser may not set.
 const BLOCKED_QUERY_PARAMS = ["external_user_id", "include_credentials"]
 
-function apiBaseUrl() {
-  const host = env.PIPEDREAM_API_HOST || "api.pipedream.com"
-  return host.startsWith("http") ? host : `https://${host}`
-}
-
 // The browser SDK has no project ID, so its paths look like
 // /v1/connect//components (Next.js answers those with a 308 to the single-slash
 // path, which fetch follows). Normalize to "components".
@@ -59,8 +54,7 @@ function connectPath(pathname: string): string | null {
   if (!pathname.startsWith(ROUTE_PREFIX)) return null
   const segments = pathname.slice(ROUTE_PREFIX.length).split("/").filter(Boolean)
   if (segments[0] !== "v1" || segments[1] !== "connect") return null
-  let rest = segments.slice(2)
-  if (rest[0]?.startsWith("proj_")) rest = rest.slice(1)
+  const rest = segments.slice(2)
   // App slugs and component keys only: no encoded slashes, dots-only or other
   // characters that could change the upstream path.
   if (!rest.every((seg) => SAFE_SEGMENT.test(seg) && !/^\.+$/.test(seg))) return null
@@ -78,28 +72,22 @@ async function handle(req: NextRequest) {
   }
 
   const path = connectPath(req.nextUrl.pathname)
-  const rule = path !== null
-    ? RULES.find((r) => r.method === req.method && r.pattern.test(path))
-    : undefined
-  if (!path || !rule) {
+  const rule = path ? RULES.find((r) => r.method === req.method && r.pattern.test(path)) : undefined
+  if (!rule) {
     return NextResponse.json(
       { error: `${req.method} ${path ?? req.nextUrl.pathname} is not available from the browser` },
       { status: 403 },
     )
   }
 
-  const externalUserId = await requireSessionExternalUserId()
+  const externalUserId = await sessionExternalUserId()
 
-  const upstream = new URL(
-    rule.projectScoped
-      ? `/v1/connect/${env.PIPEDREAM_PROJECT_ID}/${path}`
-      : `/v1/connect/${path}`,
-    apiBaseUrl(),
-  )
+  const query = new URLSearchParams()
   for (const [key, value] of req.nextUrl.searchParams) {
-    if (!BLOCKED_QUERY_PARAMS.includes(key)) upstream.searchParams.append(key, value)
+    if (!BLOCKED_QUERY_PARAMS.includes(key)) query.append(key, value)
   }
-  if (rule.user === "query") upstream.searchParams.set("external_user_id", externalUserId)
+  if (rule.user === "query") query.set("external_user_id", externalUserId)
+  const qs = query.toString()
 
   let body: string | undefined
   if (req.method === "POST") {
@@ -116,16 +104,10 @@ async function handle(req: NextRequest) {
     body = JSON.stringify(json)
   }
 
-  const resp = await fetch(upstream, {
-    method: req.method,
-    headers: {
-      Authorization: `Bearer ${await backendClient().rawAccessToken}`,
-      "Content-Type": "application/json",
-      "x-pd-environment": env.PIPEDREAM_PROJECT_ENVIRONMENT,
-    },
-    body,
-    cache: "no-store",
-  })
+  const resp = await connectApiFetch(
+    `/v1/connect/${rule.projectScoped ? `${env.PIPEDREAM_PROJECT_ID}/` : ""}${path}${qs ? `?${qs}` : ""}`,
+    { method: req.method, body },
+  )
 
   return new NextResponse(resp.body, {
     status: resp.status,

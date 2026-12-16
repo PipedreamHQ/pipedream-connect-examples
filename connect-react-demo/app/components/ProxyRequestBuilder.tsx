@@ -5,7 +5,6 @@ import { proxyRequest } from "@/app/actions/backendClient"
 import { useSDKLogger } from "@/lib/sdk-logger"
 import type { Account } from "@pipedream/sdk"
 import { SDKError } from "@/lib/types/pipedream"
-import { isLocalHostname } from "@/lib/utils"
 
 const HTTP_METHODS = [
   "GET",
@@ -40,11 +39,8 @@ export function ProxyRequestBuilder({
     setProxyMethod,
     proxyBody,
     setProxyBody,
-    editableExternalUserId,
-    externalUserId,
     accountId,
     setAccountId,
-    setEditableExternalUserId,
     selectedApp,
     setActionRunOutput,
   } = useAppState()
@@ -55,16 +51,6 @@ export function ProxyRequestBuilder({
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [headers, setHeaders] = useState<KeyValuePair[]>([{ key: "", value: "" }])
-
-  // The server owns the session's external user ID. Only on localhost does it
-  // accept a different requested ID, so only show the override field there.
-  const [isLocalhost, setIsLocalhost] = useState(false)
-  useEffect(() => {
-    setIsLocalhost(isLocalHostname(window.location.hostname))
-  }, [])
-  const externalUserIdOverride = isLocalhost && editableExternalUserId?.trim() && editableExternalUserId !== externalUserId
-    ? editableExternalUserId.trim()
-    : undefined
 
   // Auto-fill proxy URL and reset headers when app changes
   const baseProxyTargetUrl = selectedApp?.connect?.base_proxy_target_url
@@ -137,7 +123,6 @@ export function ProxyRequestBuilder({
     // Prepare the proxy request object
     const headersObj = getHeadersObject()
     const requestObject = {
-      ...(externalUserIdOverride && { externalUserId: externalUserIdOverride }),
       accountId: accountId,
       url: proxyUrl,
       method: proxyMethod,
@@ -155,8 +140,7 @@ export function ProxyRequestBuilder({
 
     const startTime = Date.now()
 
-    // An empty externalUserId makes the server use the session's user
-    const proxyResponse = await proxyRequest({ externalUserId: "", ...requestObject })
+    const proxyResponse = await proxyRequest(requestObject)
 
     if (proxyResponse.error) {
       const { message, status, data } = proxyResponse.error
@@ -384,7 +368,6 @@ export function ProxyRequestBuilder({
                 onConnectNewAccount()
               } else {
                 setAccountId(value)
-                setEditableExternalUserId(externalUserId)
               }
             }}
             style={selectStyles}
@@ -407,21 +390,6 @@ export function ProxyRequestBuilder({
       </div>
 
       <form onSubmit={handleSubmit} style={containerStyles}>
-        {/* External user ID override: localhost only */}
-        {isLocalhost && (
-          <div style={sectionStyles}>
-            <span style={labelStyles}>External user ID (localhost only)</span>
-            <input
-              type="text"
-              value={editableExternalUserId}
-              onChange={(e) => setEditableExternalUserId(e.target.value)}
-              placeholder="Session user"
-              style={inputStyles}
-              aria-label="External user ID"
-            />
-          </div>
-        )}
-
         {/* URL + Method Section */}
         <div style={sectionStyles}>
           <span style={labelStyles}>URL</span>
