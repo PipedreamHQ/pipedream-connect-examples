@@ -68,10 +68,13 @@ function connectPath(pathname: string): string | null {
 }
 
 async function handle(req: NextRequest) {
-  // Browsers send Sec-Fetch-Site; refuse cross-site requests (CSRF). The
-  // session cookie is also SameSite=Lax.
-  if (req.headers.get("sec-fetch-site") === "cross-site") {
-    return NextResponse.json({ error: "Cross-site request refused" }, { status: 403 })
+  // CSRF: browsers send Sec-Fetch-Site. Allow only our own origin ("none" is a
+  // typed URL or bookmark). Refuse "same-site" too: SameSite=Lax sends the
+  // cookie from sibling subdomains. Non-browser clients send no header, and
+  // they have a cookie only if they took it themselves.
+  const site = req.headers.get("sec-fetch-site")
+  if (site !== null && site !== "same-origin" && site !== "none") {
+    return NextResponse.json({ error: "Cross-origin request refused" }, { status: 403 })
   }
 
   const path = connectPath(req.nextUrl.pathname)

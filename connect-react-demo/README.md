@@ -40,7 +40,8 @@ The browser holds as little access as possible:
 | Run actions, deploy triggers, Connect proxy | Server actions, `app/actions/backendClient.ts` | Server OAuth token |
 
 The proxy allows only the endpoints connect-react needs, and refuses all others.
-The server takes the external user ID from an httpOnly session cookie, never from the browser.
+The server takes the external user ID from a signed, httpOnly session cookie, never from the browser.
+The session ends after 1 hour without use, and the proxy accepts only same-origin requests.
 In your app, take it from your auth session.
 Token scopes and TTLs are in `lib/connect-token.ts`.
 
