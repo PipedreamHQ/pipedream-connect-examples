@@ -1,0 +1,57 @@
+name: Clean up connect-react-demo users
+
+# Deletes the demo's transient external users (demo-<uuid>) that are older
+# than the 24-hour session limit, with their connected accounts.
+# See connect-react-demo/scripts/cleanup-demo-users.mjs.
+#
+# Setup (repository settings):
+#   secrets: DEMO_PIPEDREAM_CLIENT_ID, DEMO_PIPEDREAM_CLIENT_SECRET
+#   variables: DEMO_PIPEDREAM_PROJECT_ID, DEMO_PIPEDREAM_PROJECT_ENVIRONMENT
+# Until they are set, the job exits without doing anything.
+# GitHub disables scheduled workflows after 60 days without repository activity.
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only count, do not delete"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cleanup-connect-react-demo-users
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PIPEDREAM_CLIENT_ID: ${{ secrets.DEMO_PIPEDREAM_CLIENT_ID }}
+      PIPEDREAM_CLIENT_SECRET: ${{ secrets.DEMO_PIPEDREAM_CLIENT_SECRET }}
+      PIPEDREAM_PROJECT_ID: ${{ vars.DEMO_PIPEDREAM_PROJECT_ID }}
+      PIPEDREAM_PROJECT_ENVIRONMENT: ${{ vars.DEMO_PIPEDREAM_PROJECT_ENVIRONMENT }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$PIPEDREAM_CLIENT_ID" ] || [ -z "$PIPEDREAM_CLIENT_SECRET" ] || [ -z "$PIPEDREAM_PROJECT_ID" ] || [ -z "$PIPEDREAM_PROJECT_ENVIRONMENT" ]; then
+            echo "::notice::Cleanup is not configured for this repository. Skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.config.outputs.skip != 'true'
+        with:
+          sparse-checkout: connect-react-demo/scripts
+      - uses: actions/setup-node@v4
+        if: steps.config.outputs.skip != 'true'
+        with:
+          node-version: 22
+      - name: Delete expired demo users
+        if: steps.config.outputs.skip != 'true'
+        run: node connect-react-demo/scripts/cleanup-demo-users.mjs ${{ (github.event_name == 'workflow_dispatch' && inputs.dry_run) && '--dry-run' || '' }}

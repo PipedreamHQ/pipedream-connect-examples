@@ -41,7 +41,8 @@ The browser holds as little access as possible:
 
 The proxy allows only the endpoints connect-react needs, and refuses all others.
 The server takes the external user ID from a signed, httpOnly session cookie, never from the browser.
-The session ends after 1 hour without use, and the proxy accepts only same-origin requests.
+The session ends after 1 hour without use, or 24 hours after it starts, and the proxy accepts only same-origin requests.
+A GitHub Action (`.github/workflows/cleanup-connect-react-demo-users.yml`) runs `scripts/cleanup-demo-users.mjs` hourly. It deletes `demo-<uuid>` external users created more than 25 hours ago, with their connected accounts.
 In your app, take it from your auth session.
 Token scopes and TTLs are in `lib/connect-token.ts`.
 
