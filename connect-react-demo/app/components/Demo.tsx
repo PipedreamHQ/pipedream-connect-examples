@@ -8,7 +8,6 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { ConfigPanel } from "./ConfigPanel";
-import { LiveCodePanel } from "./LiveCodePanel";
 import { DemoPanel } from "./DemoPanel";
 import { SDKDebugger } from "./SDKDebugger";
 import { DemoHeader } from "./DemoHeader";
@@ -20,7 +19,6 @@ import {
 import {
   IoSettingsOutline,
   IoFlashOutline,
-  IoCodeSlashOutline,
   IoChevronDown,
 } from "react-icons/io5";
 import { cn } from "@/lib/utils";
@@ -28,7 +26,6 @@ import { useQueryParams } from "@/lib/use-query-params";
 
 const TABS = [
   { value: "config", icon: IoSettingsOutline, label: "Config" },
-  { value: "code", icon: IoCodeSlashOutline, label: "Code" },
   { value: "debug", icon: IoFlashOutline, label: "Debug" },
 ] as const;
 
@@ -179,12 +176,6 @@ function TabsContainer({
             </div>
           </TabsContent>
 
-          <TabsContent value="code" className="m-0" forceMount>
-            <div style={{ display: activeTab === "code" ? "block" : "none" }}>
-              <LoadingSkeleton />
-            </div>
-          </TabsContent>
-
           <TabsContent value="debug" className="m-0" forceMount>
             <div style={{ display: activeTab === "debug" ? "block" : "none" }}>
               <LoadingSkeleton />
@@ -208,12 +199,6 @@ function TabsContainer({
             </div>
           </TabsContent>
 
-          <TabsContent value="code" className="m-0" forceMount>
-            <div style={{ display: activeTab === "code" ? "block" : "none" }}>
-              <LiveCodePanel />
-            </div>
-          </TabsContent>
-
           <TabsContent value="debug" className="m-0" forceMount>
             <div style={{ display: activeTab === "debug" ? "block" : "none" }}>
               <SDKDebugger />
@@ -231,9 +216,9 @@ export default function Demo({ isLoading = false }: { isLoading?: boolean }) {
   const callCount = useSDKLoggerCallCount();
   const pendingCount = useSDKLoggerPendingCount();
 
-  const validTabs = ["config", "code", "debug"] as const;
+  const validTabs = TABS.map((tab) => tab.value) as string[];
   const tabFromQuery = queryParams.tab as string;
-  const activeTab = validTabs.includes(tabFromQuery as any)
+  const activeTab = validTabs.includes(tabFromQuery)
     ? tabFromQuery
     : "config";
 

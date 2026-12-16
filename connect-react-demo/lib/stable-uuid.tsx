@@ -3,7 +3,7 @@ import { getDemoExternalUserId, resetDemoExternalUserId } from "@/app/actions/ba
 
 // The external user ID comes from the server session (an httpOnly cookie set
 // by getDemoExternalUserId), so the browser cannot pick another user's ID.
-// The ID is shown in the UI and code samples; it is not a secret.
+// The UI does not show it (connect-react still gets it as a prop).
 export const useStableUuid = (): [string, () => void] => {
     const [id, setId] = useState<string>("")
 

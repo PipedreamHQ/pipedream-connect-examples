@@ -2,12 +2,8 @@ import blueTheme from "@/app/components/customization-select/blue-theme"
 import darkTheme from "@/app/components/customization-select/dark-theme"
 import defaultTheme from "@/app/components/customization-select/default-unstyled"
 import React, { createContext, useContext, useState, startTransition, useEffect } from "react"
-// @ts-ignore
-import blueThemeCode from "raw-loader!@/app/components/customization-select/blue-theme.ts"
 import { useFrontendClient, useApp, useComponents } from "@pipedream/connect-react"
 import { useSearchParams } from "next/navigation";
-// @ts-ignore
-import darkThemeCode from "raw-loader!@/app/components/customization-select/dark-theme.ts"
 import { useQueryParams } from "./use-query-params"
 import { ComponentType } from "@pipedream/sdk"
 
@@ -16,20 +12,17 @@ const customizationOptions = [
     name: "default",
     label: "Default style",
     customization: defaultTheme,
-    file: undefined,
   },
   {
     name: "blue",
     label: "Blue theme",
     customization: blueTheme,
-    file: blueThemeCode.split("\n\n\n;")[0],
   },
   {
     name: "dark",
     label: "Dark theme",
     containerStyle: { backgroundColor: "#202020" },
     customization: darkTheme,
-    file: darkThemeCode.split("\n\n\n;")[0],
   },
 ]
 
@@ -201,48 +194,6 @@ const useAppStateProviderValue = () => {
   const enableDebugging = queryParams.enableDebugging === "true"
   const setEnableDebugging = (value: boolean) => setQueryParam("enableDebugging", value ? "true" : undefined)
 
-  const code = React.useMemo(() => {
-    return `import { createFrontendClient } from "@pipedream/sdk"
-import { FrontendClientProvider, ComponentFormContainer } from "@pipedream/connect-react"${customizationOption.file
-        ? `
-import customization from "./customizations/${customizationOption.name}"`
-        : ""
-      }
-
-const client = createFrontendClient()
-
-export function MyPage() {
-  return (
-    <FrontendClientProvider client={client}>
-      <ComponentFormContainer
-        externalUserId="${externalUserId}"
-        componentKey="${selectedComponent?.key}"${hideOptionalProps
-        ? `
-        hideOptionalProps={true}`
-        : ""
-      }${enableDebugging
-        ? `
-        enableDebugging={true}`
-        : ""
-      }${propNames.length
-        ? `
-        propNames={${JSON.stringify(propNames)}}`
-        : ""
-      }${customizationOption.file
-        ? `
-        \{...customization\}`
-        : ""
-      }
-        // Optional: connect with a custom OAuth client, keyed by app nameSlug
-        // oauthAppConfig={{ ${selectedApp?.nameSlug ?? "app_slug"}: "oa_xxxxxxx" }}
-      />
-    </FrontendClientProvider>
-  )
-}`
-  }, [customizationOption.file, customizationOption.name, externalUserId, selectedComponent?.key, hideOptionalProps, enableDebugging, propNames]);
-
-  const [fileCode, setFileCode] = useState<string>()
-
   return {
     externalUserId,
 
@@ -299,9 +250,6 @@ export function MyPage() {
     enableDebugging,
     setEnableDebugging,
 
-    fileCode,
-    setFileCode,
-
     // Proxy-specific exports
     editableExternalUserId,
     setEditableExternalUserId,
@@ -314,7 +262,6 @@ export function MyPage() {
     proxyBody,
     setProxyBody,
 
-    code,
   }
 }
 

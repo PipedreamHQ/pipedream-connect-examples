@@ -1,3 +1,5 @@
+import { maskDemoExternalUserIds } from "@/lib/format-utils"
+
 export interface TerminalOutput {
   error?: boolean
   message?: string
@@ -19,7 +21,7 @@ export const Terminal = ({ shouldAnimate, output }: TerminalProps) => {
         </div>
       ) : output ? (
         <pre className="whitespace-pre-wrap overflow-auto">
-          {JSON.stringify(output, null, 2)}
+          {maskDemoExternalUserIds(JSON.stringify(output, null, 2))}
         </pre>
       ) : null}
     </div>

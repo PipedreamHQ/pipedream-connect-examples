@@ -163,7 +163,6 @@ const PropertyItem = ({
 export const ConfigPanel = () => {
   const {
     customizationOption,
-    externalUserId,
     selectedApp,
     setSelectedAppSlug,
     removeSelectedAppSlug,
@@ -184,8 +183,6 @@ export const ConfigPanel = () => {
     propNames,
     webhookUrlValidationAttempted,
     setWebhookUrlValidationAttempted,
-    editableExternalUserId,
-    setEditableExternalUserId,
     accountId,
     setAccountId,
     selectedScopeProfile,
@@ -508,32 +505,6 @@ export const ConfigPanel = () => {
           </div>
         </PropertyItem>
       )}
-      <PropertyItem
-        name="externalUserId"
-        type="string"
-        description="Authenticated user identifier"
-        required={true}
-      >
-        {selectedComponentType === "proxy" ? (
-          <input
-            value={editableExternalUserId || ""}
-            onChange={enableProxyInput ? (e) => setEditableExternalUserId(e.target.value) : undefined}
-            placeholder={enableProxyInput ? "Enter external user ID" : "External user ID (read-only)"}
-            className={`w-full px-3 py-1.5 text-sm font-mono border rounded ${
-              enableProxyInput 
-                ? "bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500" 
-                : "bg-zinc-50/50"
-            }`}
-            readOnly={!enableProxyInput}
-          />
-        ) : (
-          <input
-            value={externalUserId || ""}
-            className="w-full px-3 py-1.5 text-sm font-mono border rounded bg-zinc-50/50"
-            readOnly
-          />
-        )}
-      </PropertyItem>
       {selectedApp && (
         <div className="grid grid-cols-[150px_1fr] gap-3 py-2 pl-4 pr-2 hover:bg-zinc-50/50">
           <div className="flex items-start pt-1.5">
