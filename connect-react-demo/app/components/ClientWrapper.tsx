@@ -1,14 +1,13 @@
 "use client"
 
-import { useMemo } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AppStateProvider } from "@/lib/app-state"
-import { useStableUuid } from "@/lib/stable-uuid"
+import { ensureDemoSession } from "@/app/actions/backendClient"
 import { FrontendClientProvider } from "@pipedream/connect-react"
 import {
   type PipedreamEnvironment,
   type ProjectEnvironment
 } from "@pipedream/sdk/browser"
-import { fetchToken, type FetchTokenOpts } from "../actions/backendClient"
 import { SDKLoggerProvider, useSDKLogger, createLoggedFrontendClient } from "@/lib/sdk-logger"
 import { withAppOverride } from "@/lib/with-app-override"
 import { createConnectClient } from "@/lib/connect-client"
@@ -17,42 +16,32 @@ function DemoWithLoading({ isLoading }: { isLoading: boolean }) {
   return <Demo isLoading={isLoading} />
 }
 
-// Wrap the server action to defer it from React's render phase.
-// Next.js server actions use startTransition internally which updates router state.
-// This can cause "Cannot update a component while rendering" errors if called during render.
-const deferredTokenCallback = (opts: FetchTokenOpts) => {
-  return new Promise<Awaited<ReturnType<typeof fetchToken>>>((resolve, reject) => {
-    // Use setTimeout(0) to defer the server action call to the next event loop tick,
-    // ensuring it happens outside of React's render phase
-    setTimeout(() => {
-      fetchToken(opts).then(resolve, reject)
-    }, 0)
-  })
-}
-
 const ClientProviderWithLogger = () => {
-  const [externalUserId] = useStableUuid()
+  // Wait for the session cookie before connect-react renders, so its first
+  // parallel API calls do not each start a new session.
+  const [hasSession, setHasSession] = useState(false)
+  useEffect(() => {
+    let cancelled = false
+    ensureDemoSession().then(() => { if (!cancelled) setHasSession(true) })
+    return () => { cancelled = true }
+  }, [])
   const logger = useSDKLogger()
 
   const frontendHost = process.env.NEXT_PUBLIC_PIPEDREAM_FRONTEND_HOST
-  const baseUrl = process.env.NEXT_PUBLIC_PIPEDREAM_API_HOST
   const environment = process.env.NEXT_PUBLIC_PIPEDREAM_ENVIRONMENT as PipedreamEnvironment || undefined
   const projectEnvironment = process.env.NEXT_PUBLIC_PIPEDREAM_PROJECT_ENVIRONMENT as ProjectEnvironment
 
   const client = useMemo(() => {
-    if (!externalUserId) return null
+    if (!hasSession) return null
     return createLoggedFrontendClient(
       withAppOverride(createConnectClient({
         ...(frontendHost && { frontendHost }),
-        ...(baseUrl && { baseUrl }),
         ...(environment && { environment }),
         ...(projectEnvironment && { projectEnvironment }),
-        tokenCallback: deferredTokenCallback,
-        externalUserId,
       })),
       logger
     )
-  }, [externalUserId, frontendHost, baseUrl, environment, projectEnvironment, logger])
+  }, [hasSession, frontendHost, environment, projectEnvironment, logger])
 
   if (!client) {
     return <DemoWithLoading isLoading={true} />

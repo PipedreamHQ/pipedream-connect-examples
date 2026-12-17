@@ -1,9 +1,9 @@
 "use server"
 
 import { env } from "@/lib/env";
-import { backendClient } from "@/lib/backend-client";
-import { isLocalHostname } from "@/lib/utils";
-import { headers } from "next/headers";
+import { backendClient, CONNECT_API_BASE_URL, connectApiFetch } from "@/lib/backend-client";
+import { createConnectToken } from "@/lib/connect-token";
+import { isLocalRequest, sessionExternalUserId } from "@/lib/session";
 import type {
   RunActionOpts,
   DeployTriggerOpts,
@@ -15,13 +15,10 @@ import type {
   UpdateOauthAppOpts,
 } from "@pipedream/sdk";
 
-export type FetchTokenOpts = {
-  externalUserId: string
-  successRedirectUri?: string
-}
+// Server actions take no external user ID: they act for the session's user
+// (lib/session.ts).
 
 export type ProxyRequestOpts = {
-  externalUserId: string
   accountId: string
   url: string
   method: string
@@ -39,38 +36,23 @@ export type ActionResult<T> =
   | { data: T; error?: undefined }
   | { data?: undefined; error: ActionError }
 
-const allowedOrigins = ([
-  process.env.VERCEL_URL,
-  process.env.VERCEL_BRANCH_URL,
-  process.env.VERCEL_PROJECT_PRODUCTION_URL,
-  ...env.PIPEDREAM_ALLOWED_ORIGINS,
-].filter(Boolean) as string[]).map((origin) => {
-  if (origin.startsWith("http")) {
-    return origin
-  }
-  return `https://${origin}`
-});
-
-export const fetchToken = async (opts: FetchTokenOpts) => {
-  const serverClient = backendClient()
-
-  const resp = await serverClient.tokens.create({
-    externalUserId: opts.externalUserId,
-    allowedOrigins: allowedOrigins, // TODO set this to the correct origin
-    webhookUri: process.env.PIPEDREAM_CONNECT_WEBHOOK_URI,
-    ...(opts.successRedirectUri && { successRedirectUri: opts.successRedirectUri }),
-    scope: "connect:accounts:write connect:actions:* connect:*",
-    expiresIn: 60 * 60 // 1 hour
-  });
-  return resp
+// Creates the session cookie, or refreshes it. The browser calls this once
+// before connect-react renders, so its first parallel API calls share one
+// session. The ID stays on the server.
+export const ensureDemoSession = async (): Promise<void> => {
+  await sessionExternalUserId()
 }
 
-const _proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>> => {
+// Token for connectAccount only (connect:accounts:write, 10 min), for the
+// session's user.
+export const fetchToken = async () => createConnectToken(await sessionExternalUserId())
+
+export const proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>> => {
   const serverClient = backendClient()
 
   const baseRequest = {
     url: opts.url,
-    externalUserId: opts.externalUserId,
+    externalUserId: await sessionExternalUserId(),
     accountId: opts.accountId,
     ...(opts.headers && { headers: opts.headers }),
   }
@@ -121,8 +103,6 @@ const _proxyRequest = async (opts: ProxyRequestOpts): Promise<ActionResult<any>>
   }
 }
 
-export const proxyRequest = _proxyRequest
-
 export const validateConnectToken = async (opts: {
   token: string
   appId: string
@@ -135,35 +115,6 @@ export const validateConnectToken = async (opts: {
     oauthAppId: opts.oauthAppId,
     appOverrideId: opts.appOverrideId,
   })
-}
-
-export type GetAccountCredentialsOpts = {
-  externalUserId: string
-  accountId: string
-}
-
-export const getAccountCredentials = async (opts: GetAccountCredentialsOpts) => {
-  const serverClient = backendClient()
-
-  try {
-    // Use list with filters to get the account with credentials
-    // This ensures we're scoped to the correct external user
-    const accountsPage = await serverClient.accounts.list({
-      externalUserId: opts.externalUserId,
-      includeCredentials: true,
-    })
-
-    // Find the specific account by ID
-    const account = accountsPage.data.find(a => a.id === opts.accountId)
-    if (!account) {
-      throw new Error(`Account ${opts.accountId} not found for user ${opts.externalUserId}`)
-    }
-
-    return account.credentials
-  } catch (error: any) {
-    console.error("Failed to get account credentials:", error)
-    throw new Error(error.message || "Failed to get account credentials")
-  }
 }
 
 // Strip undefined values and class instances so Next.js can serialize the
@@ -200,56 +151,51 @@ function toActionError(prefix: string, error: any): ActionError {
   }
 }
 
-export const runAction = async (opts: RunActionOpts): Promise<ActionResult<any>> => {
-  const serverClient = backendClient()
-  console.log("[actions.run] called", { id: opts.id, externalUserId: opts.externalUserId })
-  try {
-    return { data: toSerializableResult("actions.run", await serverClient.actions.run(opts)) }
-  } catch (error: any) {
-    return { error: toActionError("actions.run", error) }
-  }
-}
-
-export const deployTrigger = async (opts: DeployTriggerOpts): Promise<ActionResult<any>> => {
-  const serverClient = backendClient()
-  console.log("[triggers.deploy] called", { externalUserId: opts.externalUserId })
-  try {
-    return { data: toSerializableResult("triggers.deploy", await serverClient.triggers.deploy(opts)) }
-  } catch (error: any) {
-    return { error: toActionError("triggers.deploy", error) }
-  }
-}
-
-export const listAccounts = async (opts: { externalUserId: string; app?: string; oauthAppId?: string }): Promise<ActionResult<any>> => {
-  const serverClient = backendClient()
-  console.log("[accounts.list] called", { externalUserId: opts.externalUserId, app: opts.app, oauthAppId: opts.oauthAppId })
-  try {
-    const page = await serverClient.accounts.list({
-      externalUserId: opts.externalUserId,
-      ...(opts.app && { app: opts.app }),
-      ...(opts.oauthAppId && { oauthAppId: opts.oauthAppId }),
-    })
-    return { data: toSerializableResult("accounts.list", page.data) }
-  } catch (error: any) {
-    return { error: toActionError("accounts.list", error) }
-  }
-}
-
-export const getProjectId = async () => env.PIPEDREAM_PROJECT_ID
-
-// App overrides — local dev only. These mutate project config (overrides, OAuth
-// clients), so refuse unless the request itself came to localhost. The client-side
-// hostname check only hides the UI; this is what actually blocks a deployed build.
-async function localOnly<T>(prefix: string, fn: () => Promise<T>): Promise<ActionResult<T>> {
-  const host = ((await headers()).get("host") ?? "").split(":")[0]
-  if (!isLocalHostname(host)) {
-    return { error: { message: `${prefix} is only available on localhost`, status: 403 } }
-  }
+async function toActionResult<T>(prefix: string, fn: () => Promise<T>): Promise<ActionResult<T>> {
   try {
     return { data: toSerializableResult(prefix, await fn()) }
   } catch (error: any) {
     return { error: toActionError(prefix, error) }
   }
+}
+
+// Runs fn for the session's external user.
+async function forSessionUser<T>(
+  prefix: string,
+  details: Record<string, unknown>,
+  fn: (externalUserId: string) => Promise<T>,
+): Promise<ActionResult<T>> {
+  const externalUserId = await sessionExternalUserId()
+  console.log(`[${prefix}] called`, { externalUserId, ...details })
+  return toActionResult(prefix, () => fn(externalUserId))
+}
+
+export const runAction = async (opts: Omit<RunActionOpts, "externalUserId">) =>
+  forSessionUser("actions.run", { id: opts.id }, (externalUserId) =>
+    backendClient().actions.run({ ...opts, externalUserId }))
+
+export const deployTrigger = async (opts: Omit<DeployTriggerOpts, "externalUserId">) =>
+  forSessionUser("triggers.deploy", {}, (externalUserId) =>
+    backendClient().triggers.deploy({ ...opts, externalUserId }))
+
+export const listAccounts = async (opts: { app?: string; oauthAppId?: string }) =>
+  forSessionUser("accounts.list", opts, async (externalUserId) => {
+    const page = await backendClient().accounts.list({
+      externalUserId,
+      ...(opts.app && { app: opts.app }),
+      ...(opts.oauthAppId && { oauthAppId: opts.oauthAppId }),
+    })
+    return page.data
+  })
+
+// App overrides — local dev only. These mutate project config (overrides, OAuth
+// clients), so refuse unless the request itself came to localhost. The client-side
+// hostname check only hides the UI; this is what actually blocks a deployed build.
+async function localOnly<T>(prefix: string, fn: () => Promise<T>): Promise<ActionResult<T>> {
+  if (!(await isLocalRequest())) {
+    return { error: { message: `${prefix} is only available on localhost`, status: 403 } }
+  }
+  return toActionResult(prefix, fn)
 }
 
 export type AppCustomField = {
@@ -311,17 +257,9 @@ export const updateOauthApp = async (id: string, opts: UpdateOauthAppOpts) =>
 // model `allowed_email_domains` yet (projects.update strips unknown keys), so hit
 // the REST API directly. Move to the SDK once it supports the field.
 async function projectRequest(method: "GET" | "PATCH", body?: unknown) {
-  const host = env.PIPEDREAM_API_HOST || "api.pipedream.com"
-  const baseUrl = host.startsWith("http") ? host : `https://${host}`
-  const resp = await fetch(`${baseUrl}/v1/connect/projects/${env.PIPEDREAM_PROJECT_ID}`, {
+  const resp = await connectApiFetch(`/v1/connect/projects/${env.PIPEDREAM_PROJECT_ID}`, {
     method,
-    headers: {
-      Authorization: `Bearer ${await backendClient().rawAccessToken}`,
-      "Content-Type": "application/json",
-      "x-pd-environment": env.PIPEDREAM_PROJECT_ENVIRONMENT,
-    },
     ...(body !== undefined && { body: JSON.stringify(body) }),
-    cache: "no-store",
   })
   const text = await resp.text()
   let data: any = text
@@ -330,7 +268,7 @@ async function projectRequest(method: "GET" | "PATCH", body?: unknown) {
   // Accept either a bare project or a { data: project } envelope
   const project = data?.data ?? data
   return {
-    apiHost: baseUrl,
+    apiHost: CONNECT_API_BASE_URL,
     allowedEmailDomains: (project?.allowed_email_domains ?? null) as string[] | null,
     skipMissingEmail: Boolean(project?.skip_missing_email),
   }
@@ -349,46 +287,3 @@ export const setAllowedEmailDomains = async (domains: string[] | null) =>
 export const setSkipMissingEmail = async (skip: boolean) =>
   localOnly("projects.skipMissingEmail.set", () =>
     projectRequest("PATCH", { skip_missing_email: skip }))
-
-export type PostCallbackOpts = {
-  callbackUri: string
-  resourceProvider: string
-  selectedFiles: Array<{
-    name: string
-    description?: string
-    file_id: string
-    web_url?: string
-  }>
-  metadata: {
-    skill_id: string
-    agent_id: string
-    external_user_id: string
-    auth_provision_id: string
-  }
-  configuredProps: Record<string, unknown>
-}
-
-export const postToCallback = async (opts: PostCallbackOpts) => {
-  try {
-    const resp = await fetch(opts.callbackUri, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        resource_provider: opts.resourceProvider,
-        selected_files: opts.selectedFiles,
-        metadata: {
-          ...opts.metadata,
-          pipedream_project_id: env.PIPEDREAM_PROJECT_ID,
-        },
-        configured_props: opts.configuredProps,
-      }),
-    })
-
-    if (!resp.ok) {
-      console.warn(`Callback POST failed with status ${resp.status}`)
-    }
-  } catch (error: any) {
-    console.error("Failed to post to callback:", error)
-    // Don't throw - this is fire-and-forget
-  }
-}

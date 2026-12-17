@@ -39,11 +39,8 @@ export function ProxyRequestBuilder({
     setProxyMethod,
     proxyBody,
     setProxyBody,
-    editableExternalUserId,
-    externalUserId,
     accountId,
     setAccountId,
-    setEditableExternalUserId,
     selectedApp,
     setActionRunOutput,
   } = useAppState()
@@ -100,11 +97,6 @@ export function ProxyRequestBuilder({
       return
     }
 
-    if (!editableExternalUserId?.trim()) {
-      setError("External User ID is required")
-      return
-    }
-
     if (!accountId?.trim()) {
       setError("Account ID is required")
       return
@@ -131,7 +123,6 @@ export function ProxyRequestBuilder({
     // Prepare the proxy request object
     const headersObj = getHeadersObject()
     const requestObject = {
-      externalUserId: editableExternalUserId,
       accountId: accountId,
       url: proxyUrl,
       method: proxyMethod,
@@ -334,7 +325,7 @@ export function ProxyRequestBuilder({
     alignItems: "stretch",
   }
 
-  const isDisabled = isLoading || !proxyUrl.trim() || !editableExternalUserId?.trim() || !accountId?.trim()
+  const isDisabled = isLoading || !proxyUrl.trim() || !accountId?.trim()
 
   return (
     <div style={containerStyles}>
@@ -377,7 +368,6 @@ export function ProxyRequestBuilder({
                 onConnectNewAccount()
               } else {
                 setAccountId(value)
-                setEditableExternalUserId(externalUserId)
               }
             }}
             style={selectStyles}

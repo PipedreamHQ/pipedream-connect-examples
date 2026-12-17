@@ -29,6 +29,25 @@ Copy the `.env.example` file to `.env.local` and fill in the values.
 cp .env.example .env.local
 ```
 
+## How the demo calls the Connect API
+
+The browser holds as little access as possible:
+
+| Call | Where it runs | Credential |
+|---|---|---|
+| Connect an account (`connectAccount`) | Browser (Connect iframe) | Connect token: `connect:accounts:write`, 10-minute TTL, minted on click |
+| connect-react data: list/fetch apps and components, configure props, reload props, list accounts | Server proxy, `app/api/pipedream/[...path]/route.ts` | Server OAuth token |
+| Run actions, deploy triggers, Connect proxy | Server actions, `app/actions/backendClient.ts` | Server OAuth token |
+
+The proxy allows only the endpoints connect-react needs, and refuses all others.
+The server takes the external user ID from a signed, httpOnly session cookie, never from the browser.
+The session ends after 1 hour without use, or 24 hours after it starts, and the proxy accepts only same-origin requests.
+A GitHub Action (`.github/workflows/cleanup-connect-react-demo-users.yml`) runs `scripts/cleanup-demo-users.mjs` hourly. It deletes `demo-<uuid>` external users created more than 25 hours ago, with their connected accounts.
+In your app, take it from your auth session.
+Token scopes and TTLs are in `lib/connect-token.ts`.
+
+Your OAuth client must have `connect:tokens:create` and every scope the server uses, including the scopes it puts on Connect tokens.
+
 ## Run the app
 
 ```sh
